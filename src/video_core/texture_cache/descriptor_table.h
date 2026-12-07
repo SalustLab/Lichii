@@ -151,6 +151,10 @@ public:
         bound_ids.resize(num_descriptors, Id{0});
     }
 
+    [[nodiscard]] bool HasRead(u32 index) const noexcept {
+        return (read_descriptors[index / 64] & (1ULL << (index % 64))) != 0;
+    }
+
     std::vector<u64> read_descriptors;
     std::vector<T> descriptors;
     std::vector<Id> bound_ids;
@@ -162,10 +166,6 @@ public:
     u64 changes{};
 
 private:
-    [[nodiscard]] bool HasRead(u32 index) const noexcept {
-        return (read_descriptors[index / 64] & (1ULL << (index % 64))) != 0;
-    }
-
     void ClearReadDescriptors() noexcept {
         // Reserved capacity is not addressable. A later limit increase clears its new range.
         const size_t words = (std::min)(read_descriptors.size(), size_t{current_limit} / 64 + 1);

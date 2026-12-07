@@ -2393,6 +2393,13 @@ void TextureCache<P>::MemoizeTextures(SampledTextureMemo& memo,
             !sampler_table.ContainsIndex(sampler_index)) {
             return;
         }
+        // A view still waiting for its bytes (a deferred lookup, or a bound view returned as
+        // null until they land) must be looked up again on the next draw, not kept.
+        if (!image_table.HasRead(tic_index) ||
+            (views[i].id == NULL_IMAGE_VIEW_ID &&
+             image_table.bound_ids[tic_index] != NULL_IMAGE_VIEW_ID)) {
+            return;
+        }
         const ImageId image_id = slot_image_views[views[i].id].image_id;
         if (native_tiling && image_id && slot_images[image_id].info.maxwell_gob_layout) {
             return;

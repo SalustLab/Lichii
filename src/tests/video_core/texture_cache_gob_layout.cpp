@@ -469,6 +469,14 @@ struct TextureCacheTestAccess {
         return cache.channel_state->image_views.contains(tic);
     }
     template <class C>
+    static auto& ImageTable(C& cache) {
+        return cache.channel_state->graphics_image_table;
+    }
+    template <class C>
+    static auto& SamplerTable(C& cache) {
+        return cache.channel_state->graphics_sampler_table;
+    }
+    template <class C>
     static u64 DescriptorRevision(C& cache) {
         return cache.channel_state->graphics_image_table.changes;
     }
@@ -1515,5 +1523,41 @@ TEST_CASE("The collector writes its victims back after one GPU wait",
         for (size_t i = 0; i < ids.size(); ++i) {
             CHECK(Access::ImagesIn(cache, 0x10000 + i * GuestSize, GuestSize) == 1);
         }
+    }
+}
+
+TEST_CASE("A texture memo never keeps a view still waiting for its bytes",
+          "[video_core][texture_cache][gob_layout][texture_memo]") {
+    using VideoCommon::ImageViewInOut;
+    using VideoCommon::NULL_IMAGE_VIEW_ID;
+    Fixture f;
+    auto& cache = *f.cache;
+    // Both pools and the handle word sit in mapped, zeroed memory: handle 0 selects entry 0.
+    auto& images = Access::ImageTable(cache);
+    auto& samplers = Access::SamplerTable(cache);
+    images.Refresh(0x100000, 4);
+    samplers.Refresh(0x101000, 4);
+    REQUIRE(images.Read(*f.memory, 0).second);
+    REQUIRE(samplers.Read(*f.memory, 0).second);
+    const std::array reads{VideoCommon::TextureHandleRead{.address = 0x102000, .raw = 0}};
+    const std::array views{ImageViewInOut{.index = 0, .id = NULL_IMAGE_VIEW_ID}};
+    const std::array sampler_ids{VideoCommon::NULL_SAMPLER_ID};
+    VideoCommon::SampledTextureMemo memo;
+
+    SECTION("The null view a descriptor resolved to is kept") {
+        cache.MemoizeTextures(memo, reads, views, sampler_ids);
+        CHECK(memo.valid);
+    }
+    SECTION("A view whose lookup asked to retry is not kept") {
+        // VisitImageView's deferral: the descriptor is read again on the next draw.
+        images.Retry(0);
+        cache.MemoizeTextures(memo, reads, views, sampler_ids);
+        CHECK_FALSE(memo.valid);
+    }
+    SECTION("A bound view returned as null until its bytes land is not kept") {
+        const auto id = Access::Insert(cache, MakeInfo(), 0x104000, 0x14000);
+        images.bound_ids[0] = Access::View(cache, id);
+        cache.MemoizeTextures(memo, reads, views, sampler_ids);
+        CHECK_FALSE(memo.valid);
     }
 }
