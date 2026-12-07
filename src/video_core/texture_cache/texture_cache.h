@@ -4766,7 +4766,7 @@ ImageId TextureCache<P>::FindOrInsertImage(const ImageInfo& info, GPUVAddr gpu_a
         if (retry != nullptr) {
             *retry = true;
         }
-        return NULL_IMAGE_ID;
+        return ImageId{};
     }
     return InsertImage(info, gpu_addr, options);
 }
@@ -4782,7 +4782,8 @@ ImageId TextureCache<P>::FindImage(const ImageInfo& info, GPUVAddr gpu_addr,
     if (retry && info.maxwell_gob_layout && gpu_memory->UsesNativeTiling() &&
         !GobViewBytesReady(*cpu_addr, size)) {
         *retry = true;
-        return NULL_IMAGE_ID;
+        // No image, not the null image: NULL_IMAGE_ID is slot 0 and tests true.
+        return ImageId{};
     }
     const bool broken_views =
         runtime.HasBrokenTextureViewFormats() || True(options & RelaxedOptions::ForceBrokenViews);

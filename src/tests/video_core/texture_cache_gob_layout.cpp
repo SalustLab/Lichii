@@ -421,6 +421,10 @@ struct TextureCacheTestAccess {
         return cache.FindImage(info, gpu_addr, RelaxedOptions{}, &retry);
     }
     template <class C>
+    static ImageId FindOrInsert(C& cache, const ImageInfo& info, GPUVAddr gpu_addr, bool& retry) {
+        return cache.FindOrInsertImage(info, gpu_addr, RelaxedOptions{}, &retry);
+    }
+    template <class C>
     static void WriteGpu(C& cache, ImageId id, std::vector<u8> bytes) {
         auto& image = cache.slot_images[id];
         image.gpu_bytes = std::move(bytes);
@@ -1046,10 +1050,10 @@ TEST_CASE("Hinted BC7 lookup waits for GPU-written native overlap bytes",
     Access::WriteGpu(*f.cache, target, std::move(written));
 
     SECTION("An in-flight writeback preserves intervening guest writes") {
-        REQUIRE(Access::Find(*f.cache, gob, gpu_addr) == NULL_IMAGE_ID);
+        REQUIRE_FALSE(Access::Find(*f.cache, gob, gpu_addr));
         CHECK(f.runtime.downloads == 1);
         CHECK(f.bytes[0x40] == 0);
-        CHECK(Access::Find(*f.cache, gob, gpu_addr) == NULL_IMAGE_ID);
+        CHECK_FALSE(Access::Find(*f.cache, gob, gpu_addr));
         CHECK(f.runtime.downloads == 1);
 
         f.bytes[0x41] = 0x73;
@@ -1063,10 +1067,20 @@ TEST_CASE("Hinted BC7 lookup waits for GPU-written native overlap bytes",
         CHECK(f.runtime.downloads == 1);
     }
 
+    SECTION("A view lookup that must wait asks to retry instead of finding the null image") {
+        // CreateImageView takes any truthy id as found: the null image (slot 0, at address 0) has
+        // no subresource at the view's address, and the dropped view stays cached for the
+        // descriptor. XC3 lost one of its two AO history targets that way (titan flicker).
+        bool retry = false;
+        const ImageId id = Access::FindOrInsert(*f.cache, gob, gpu_addr, retry);
+        CHECK_FALSE(static_cast<bool>(id));
+        CHECK(retry);
+    }
+
     SECTION("Only a full guest overwrite releases the view before staging") {
         f.bytes[0x41] = 0x73;
         f.cache->WriteMemory(cpu_addr + 0x41, 1);
-        CHECK(Access::Find(*f.cache, gob, gpu_addr) == NULL_IMAGE_ID);
+        CHECK_FALSE(Access::Find(*f.cache, gob, gpu_addr));
         CHECK(f.runtime.downloads == 0);
         CHECK(f.bytes[0x40] == 0);
         CHECK(f.bytes[0x41] == 0x73);
