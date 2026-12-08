@@ -187,3 +187,62 @@ TEST_CASE("NX2 movie clock follows a release only while the client holds its las
     REQUIRE_FALSE(Clock::HeldRelease(3U, 4U, registered, no_free, std::deque<Output>{{3U}}));
     REQUIRE_FALSE(Clock::HeldRelease(5U, 5U, registered, no_free, no_outputs));
 }
+
+TEST_CASE("NX2 movie clock uses the acquired frame's interval when decode-ahead changes it",
+          "[nx2_movie_clock]") {
+    // Frame 0 (PTS 0) has a 33333 us interval (next frame PTS 33333). While the client holds
+    // frame 0, decode-ahead decodes PTS 50000 and changes m_frame_interval to 16667 us.
+    // Releasing frame 0 after 35 ms and 5 presents must be judged against 33333 us (threshold
+    // ~50 ms), not 16667 us (threshold 25 ms), so the clock must not re-anchor.
+    constexpr s64 Movie30 = 33333;
+    constexpr s64 Movie60 = 16667;
+    {
+        Service::Nx2MovieClock clock;
+        clock.Acquired(Start, 0, 0, 0, Movie30);
+        clock.SetFrameInterval(33333, Movie60); // decode-ahead for a later frame must not override
+        clock.Released(Start + 35'000, 5, true, Movie60);
+        REQUIRE(clock.Due(Start + 35'000, 0) == 35'000U);
+
+        // A genuinely long hold (>= 1.5 * 33333 us) still re-anchors.
+        clock.Released(Start + 50'000, 5, true, Movie60);
+        REQUIRE(clock.Due(Start + 50'000, 0) == 0U);
+    }
+
+    // Same scenario when PTS 0 was acquired before PTS 33333 was decoded: the first interval
+    // recorded for PTS 0 is kept, and a later decode-ahead interval (PTS 50000) does not overwrite.
+    {
+        Service::Nx2MovieClock clock;
+        clock.Acquired(Start, 0, 0, 0);
+        clock.SetFrameInterval(0, Movie30);
+        clock.SetFrameInterval(0, Movie60);     // already set for PTS 0
+        clock.SetFrameInterval(33333, Movie60); // different PTS
+        clock.Released(Start + 35'000, 5, true, Movie60);
+        REQUIRE(clock.Due(Start + 35'000, 0) == 35'000U);
+    }
+
+    // Without any valid interval (neither acquired nor fallback), own-image release does not
+    // re-anchor.
+    {
+        Service::Nx2MovieClock clock;
+        clock.Acquired(Start, 0, 0, 0, 0);
+        clock.Released(Start + 50'000, 5, true, 0);
+        REQUIRE(clock.Due(Start + 50'000, 0) == 50'000U);
+        clock.Released(Start + 60'000, 6, true, -1);
+        REQUIRE(clock.Due(Start + 60'000, 0) == 60'000U);
+    }
+
+    // Next acquire and Reset() do not leak the previous frame's interval.
+    {
+        Service::Nx2MovieClock clock;
+        clock.Acquired(Start, 0, 0, 0, Movie30);
+        clock.Acquired(Start + 35'000, 33333, 0, 5, Movie60);
+        clock.Released(Start + 70'000, 10, true, Movie30);
+        REQUIRE(clock.Due(Start + 70'000, 0) == 33333U);
+
+        // After Reset(), a frame with no acquired interval uses the Released fallback.
+        clock.Reset();
+        clock.Acquired(Start + 100'000, 0, 0, 10);
+        clock.Released(Start + 135'000, 15, true, Movie60);
+        REQUIRE(clock.Due(Start + 135'000, 0) == 0U);
+    }
+}

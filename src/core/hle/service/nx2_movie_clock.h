@@ -20,6 +20,7 @@ public:
 
     void Reset() {
         offset.reset();
+        last_acquire_interval = 0;
     }
 
     // A client that holds the frame it acquired last through this many of its own presents before
@@ -31,7 +32,7 @@ public:
     // move it: Kirby Air Riders takes a frame before it shows it and holds it until its own clock
     // reaches it, and following those acquires ran the clock ahead of the picture, so 563 of 588
     // frames came out late.
-    void Acquired(s64 now, u64 pts, s64 pause_end, u64 presents) {
+    void Acquired(s64 now, u64 pts, s64 pause_end, u64 presents, s64 frame_interval = 0) {
         const s64 acquired_offset = now - static_cast<s64>(pts);
         if (!offset || now - last_acquire > PauseGap || pause_end > last_acquire ||
             pts < last_acquired_pts || acquired_offset - *offset > MaxCatchUp) {
@@ -40,6 +41,16 @@ public:
         last_acquire = now;
         last_acquired_pts = pts;
         last_acquire_presents = presents;
+        last_acquire_interval = frame_interval > 0 ? frame_interval : 0;
+    }
+
+    // Records the acquired frame's interval when the following frame is decoded while the client
+    // still holds it, without overwriting an interval already known for that frame.
+    void SetFrameInterval(u64 pts, s64 frame_interval) {
+        if (offset && last_acquire_interval == 0 && last_acquired_pts == pts &&
+            frame_interval > 0) {
+            last_acquire_interval = frame_interval;
+        }
     }
 
     // The client gave an image back while it still held the frame it acquired last: an older one,
@@ -81,9 +92,10 @@ public:
 
     void Released(s64 now, u64 presents, bool own_image, s64 frame_interval) {
         const u64 held = presents - last_acquire_presents;
-        const bool paced =
-            own_image ? held > PacedPresents && now - last_acquire >= frame_interval * 3 / 2
-                      : held >= PacedPresents;
+        const s64 interval = last_acquire_interval > 0 ? last_acquire_interval : frame_interval;
+        const bool paced = own_image ? held > PacedPresents && interval > 0 &&
+                                           now - last_acquire >= interval * 3 / 2
+                                     : held >= PacedPresents;
         if (offset && paced) {
             offset = now - static_cast<s64>(last_acquired_pts);
         }
@@ -112,6 +124,7 @@ private:
     s64 last_acquire{};
     u64 last_acquired_pts{};
     u64 last_acquire_presents{};
+    s64 last_acquire_interval{};
 };
 
 } // namespace Service
