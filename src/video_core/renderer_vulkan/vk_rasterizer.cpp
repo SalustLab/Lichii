@@ -3255,7 +3255,10 @@ void RasterizerVulkan::ClearImpl(Maxwell& regs, u32 layer_count) {
                                                 rt.height, up_scale, down_shift) &&
             clear_layers.count == 1 && framebuffer->Layers() == 1;
         // Switch 2 titles only, as the buffer cache's other Switch 2 paths (g_nx2_ampere).
+        // Skip while host conditional rendering is active: the predicate lives on the GPU, so
+        // mirroring on the CPU / BufferClear would zero guest memory even if the clear is skipped.
         if (color_full_channels && zero_bits && whole_surface && rt.Address() != 0 &&
+            !query_cache_runtime.IsHostConditionalRenderingSet() &&
             Tegra::g_nx2_ampere.load(std::memory_order_relaxed)) {
             const VideoCommon::ImageInfo info(rt, regs.anti_alias_samples_mode);
             const u64 size = VideoCommon::CalculateGuestSizeInBytes(info);
