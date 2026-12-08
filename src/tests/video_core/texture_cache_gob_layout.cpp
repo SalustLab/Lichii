@@ -1551,8 +1551,21 @@ TEST_CASE("A texture memo never keeps a view still waiting for its bytes",
     SECTION("A view whose lookup asked to retry is not kept") {
         // VisitImageView's deferral: the descriptor is read again on the next draw.
         images.Retry(0);
+        images.PrepareRead(*f.memory);
         cache.MemoizeTextures(memo, reads, views, sampler_ids);
         CHECK_FALSE(memo.valid);
+        REQUIRE(images.ReadIfChangedPrepared(*f.memory, 0) != nullptr);
+        cache.MemoizeTextures(memo, reads, views, sampler_ids);
+        CHECK(memo.valid);
+    }
+    SECTION("An evicted descriptor is not kept until it is read again") {
+        REQUIRE(images.EvictIndex(0, NULL_IMAGE_VIEW_ID));
+        images.PrepareRead(*f.memory);
+        cache.MemoizeTextures(memo, reads, views, sampler_ids);
+        CHECK_FALSE(memo.valid);
+        REQUIRE(images.ReadIfChangedPrepared(*f.memory, 0) != nullptr);
+        cache.MemoizeTextures(memo, reads, views, sampler_ids);
+        CHECK(memo.valid);
     }
     SECTION("A bound view returned as null until its bytes land is not kept") {
         const auto id = Access::Insert(cache, MakeInfo(), 0x104000, 0x14000);
